@@ -1,4 +1,3 @@
-
 name: Sync GitHub Forks
 
 on:
@@ -11,6 +10,10 @@ permissions: {}
 
 jobs:
   sync:
+    if: github.ref == 'refs/heads/main'
+    concurrency:
+      group: fork-sync
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -21,10 +24,14 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
+          test -n "$GH_TOKEN" || { echo "Missing sync token."; exit 1; }
 
           repos=$(gh api --paginate \
             'user/repos?affiliation=owner&per_page=100' \
-            --jq '.[] | select(.fork and (.archived | not)) | .full_name') || exit 1
+            --jq '.[] | select(.fork and (.archived | not) and (.disabled | not)) | .full_name' 2>/dev/null) || {
+            echo "::error::Could not list eligible forks."
+            exit 1
+          }
 
           failed=0
           count=0
@@ -33,12 +40,7 @@ jobs:
             [ -z "$repo" ] && continue
             count=$((count + 1))
 
-            echo "Synchronizing $repo"
-
-            if gh repo sync "$repo"; then
-              echo "SUCCESS: $repo"
-            else
-              echo "::warning::Sync failed for $repo"
+            if ! gh repo sync "$repo" </dev/null >/dev/null 2>&1; then
               failed=$((failed + 1))
             fi
           done <<< "$repos"
